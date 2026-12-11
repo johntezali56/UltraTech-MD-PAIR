@@ -19,7 +19,7 @@ const sessions = new Map();
 
 const TEST_GROUP_INVITE="https://chat.whatsapp.com/BC6xTiWShXI14dXSxxdUsN?s=cl&p=a&iam=2";
 const WHATSAPP_CHANNEL="https://whatsapp.com/channel/0029VbEYJOG3WHTVTHXXHf0r";
-const SESSION_IMAGE_PATH=path.join(__dirname,'public','images','session-success.jpg');
+const SESSION_IMAGE_PATH=path.join(__dirname,'public','images','session-success.webp');
 const TEST_GROUP_CODE=new URL(TEST_GROUP_INVITE).pathname.split('/').filter(Boolean).pop();
 async function deliverToPairedNumber(sock,num,session){
  const jid=`${num}@s.whatsapp.net`;let joined=false;
