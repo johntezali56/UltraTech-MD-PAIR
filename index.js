@@ -133,9 +133,12 @@ app.get('/status', (req, res) => {
 app.post('/validate', (req, res) => {
   const { session } = req.body || {};
   try {
-    const clean = (session || '').replace(/^SESSION=/, '').replace(/^(?:ULTRA-MD|RIAM)~/, '').trim();
+    const value = String(session || '').replace(/^SESSION=/, '').trim();
+    if (!value.startsWith('ULTRA-MD~')) return res.json({ valid: false });
+    const clean = value.slice('ULTRA-MD~'.length).trim();
+    if (!clean) return res.json({ valid: false });
     const decoded = JSON.parse(Buffer.from(clean, 'base64').toString('utf8'));
-    if (decoded && decoded.noiseKey && decoded.signedIdentityKey) return res.json({ valid: true, user: decoded.me?.id || 'Valid Baileys Session' });
+    if (decoded && decoded.noiseKey && decoded.signedIdentityKey) return res.json({ valid: true, user: decoded.me?.id || 'Valid UltraMD Session' });
     res.json({ valid: false });
   } catch { res.json({ valid: false }); }
 });
