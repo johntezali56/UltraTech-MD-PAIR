@@ -19,6 +19,7 @@
 <section id="repo" class="screen"><div class="sub"><h2>GITHUB REPOSITORY</h2><p><a href="https://github.com/johntezali56/UltraTech-MD-PAIR" style="color:var(--cyan)">Open UltraTech-MD-PAIR on GitHub ↗</a></p></div><div class="back"><button data-go="home">← Back home</button></div></section>
 <section id="developer" class="screen"><div class="sub"><h2>DEVELOPER</h2><p>UltraMD Pair · Fast · Secure · Reliable</p></div><div class="panel">A redesigned pairing interface powered by your UltraMD Pair backend.</div><div class="back"><button data-go="home">← Back home</button></div></section>
 </main>
+<nav class="mainNav" aria-label="Main navigation"><button data-go="home">⌂ Home</button><button data-go="methods">⚡ Pairing</button><button data-go="more">☰ More</button></nav>
 <script>
 const $=s=>document.querySelector(s);let activeSession=null,pollTimer=null;
 function show(id){clearInterval(pollTimer);document.querySelectorAll('.screen').forEach(x=>x.classList.toggle('active',x.id===id));if(id==='qr')startQr()}
