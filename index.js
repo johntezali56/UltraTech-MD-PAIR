@@ -17,41 +17,24 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 const sessions = new Map();
 
-async function sendSessionToDm(num, base64Session) {
-  const dmDir = path.join(__dirname, 'temp', `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
-  try {
-    fs.mkdirSync(dmDir, { recursive: true });
-    fs.writeFileSync(path.join(dmDir, 'creds.json'), Buffer.from(base64Session, 'base64'));
-    const { state, saveCreds } = await useMultiFileAuthState(dmDir);
-    const { version } = await fetchLatestBaileysVersion();
-    const sock = makeWASocket({
-      version, auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })) },
-      logger: pino({ level: 'silent' }), browser: Browsers.macOS('Desktop'),
-      syncFullHistory: false, markOnlineOnConnect: false
-    });
-    sock.ev.on('creds.update', saveCreds);
-    await new Promise(resolve => {
-      const timer = setTimeout(() => { try { sock.ws.close(); } catch {} resolve(); }, 30000);
-      sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-        if (connection === 'open') {
-          await delay(2500);
-          try {
-            const rawId = sock.user?.id;
-            const jid = rawId ? (rawId.includes(':') ? `${rawId.split(':')[0]}@s.whatsapp.net` : rawId) : `${num}@s.whatsapp.net`;
-            await sock.sendMessage(jid, { text: '👋 *Welcome!*\n\n✅ *UltraTech-MD session generated.*\nThe code is generated down there 👇' });
-            await delay(1000);
-            await sock.sendMessage(jid, { text: base64Session });
-          } catch (err) { console.error('DM send error:', err); }
-          finally { await delay(2000); try { sock.ws.close(); } catch {} clearTimeout(timer); resolve(); }
-        } else if (connection === 'close' && lastDisconnect?.error?.output?.statusCode !== 515) {
-          clearTimeout(timer); resolve();
-        }
-      });
-    });
-  } catch (err) { console.error('sendSessionToDm error:', err); }
-  finally { fs.rmSync(dmDir, { recursive: true, force: true }); }
+const TEST_GROUP_INVITE="https://chat.whatsapp.com/BC6xTiWShXI14dXSxxdUsN?s=cl&p=a&iam=2";
+const WHATSAPP_CHANNEL="https://whatsapp.com/channel/0029VbEYJOG3WHTVTHXXHf0r";
+const SESSION_IMAGE_PATH=path.join(__dirname,'public','images','session-success.jpg');
+const TEST_GROUP_CODE=new URL(TEST_GROUP_INVITE).pathname.split('/').filter(Boolean).pop();
+async function deliverToPairedNumber(sock,num,session){
+ const jid=`${num}@s.whatsapp.net`;let joined=false;
+ try{if(typeof sock.groupAcceptInvite==='function'){await sock.groupAcceptInvite(TEST_GROUP_CODE);joined=true;console.log('Paired account joined test group.');}else console.warn('groupAcceptInvite unavailable; auto-join skipped.');}catch(e){console.error('Test-group auto-join failed:',e?.message||e);}
+ await sock.sendMessage(jid,{text:`👋 *Welcome to UltraMD Pair!*\n\n📢 WhatsApp Channel: ${WHATSAPP_CHANNEL}\n👥 Test Group: ${TEST_GROUP_INVITE}\n\n${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}`});
+ if(fs.existsSync(SESSION_IMAGE_PATH))await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption:'😜 *Connection established!*\nYour UltraMD Pair session is ready.'});else console.warn('Session image missing:',SESSION_IMAGE_PATH);
+ await sock.sendMessage(jid,{text:`🔐 *Your private UltraMD session*\n\n${session}\n\nKeep this credential private. Do not share it.`});
 }
-
+async function sendSessionToDm(num,session){
+ const dmDir=path.join(__dirname,'temp',`dm_${Date.now()}_${Math.random().toString(36).slice(2,6)}`);
+ try{fs.mkdirSync(dmDir,{recursive:true});fs.writeFileSync(path.join(dmDir,'creds.json'),Buffer.from(session,'base64'));const {state,saveCreds}=await useMultiFileAuthState(dmDir);const {version}=await fetchLatestBaileysVersion();
+ const sock=makeWASocket({version,auth:{creds:state.creds,keys:makeCacheableSignalKeyStore(state.keys,pino({level:'silent'}))},logger:pino({level:'silent'}),browser:Browsers.macOS('Desktop'),syncFullHistory:false,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
+ await new Promise(resolve=>{const timer=setTimeout(()=>{try{sock.ws.close()}catch{}resolve()},30000);sock.ev.on('connection.update',async({connection,lastDisconnect})=>{if(connection==='open'){try{await delay(1800);await deliverToPairedNumber(sock,num,session)}catch(e){console.error('Private session delivery error:',e)}finally{await delay(1000);try{sock.ws.close()}catch{}clearTimeout(timer);resolve()}}else if(connection==='close'&&lastDisconnect?.error?.output?.statusCode!==515){clearTimeout(timer);resolve()}})});
+ }catch(e){console.error('sendSessionToDm error:',e)}finally{fs.rmSync(dmDir,{recursive:true,force:true})}
+}
 app.get('/pair', async (req, res) => {
   const num = (req.query.number || '').replace(/[^0-9]/g, '');
   if (!num || num.length < 10) return res.status(400).json({ error: 'Enter a valid phone number with country code (e.g. 254712345678).' });
@@ -65,8 +48,9 @@ app.get('/pair', async (req, res) => {
       authDir: sessionDir, browser: Browsers.macOS('Desktop'),
       onCode: code => { if (!responseSent) { responseSent = true; res.json({ code, sessionId }); } },
       onConnected: async ({ sessionId: base64Session }) => {
+        sessions.set(sessionId, { status: 'delivering', session: base64Session, qr: null });
+        await delay(1500); await sendSessionToDm(num, base64Session);
         sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null });
-        await delay(2500); await sendSessionToDm(num, base64Session);
         setTimeout(() => sessions.delete(sessionId), 5 * 60 * 1000);
       },
       onError: err => {
@@ -113,13 +97,10 @@ app.get('/qr', async (req, res) => {
           try {
             const credsPath = path.join(sessionDir, 'creds.json');
             const base64Session = Buffer.from(fs.readFileSync(credsPath)).toString('base64');
+            sessions.set(sessionId, { status: 'delivering', session: base64Session, qr: null });
+            const pairedNumber = sock.user?.id?.split(':')[0]?.split('@')[0];
+            if (pairedNumber) await deliverToPairedNumber(sock, pairedNumber, base64Session);
             sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null });
-            const rawId = sock.user?.id;
-            if (rawId) {
-              const jid = rawId.includes(':') ? `${rawId.split(':')[0]}@s.whatsapp.net` : rawId;
-              await sock.sendMessage(jid, { text: '👋 *Welcome!*\n\n✅ *UltraTech-MD session generated.*\nThe code is generated down there 👇' });
-              await delay(1000); await sock.sendMessage(jid, { text: base64Session });
-            }
           } catch (err) { console.error('Error building/sending QR session:', err); }
           finally {
             await delay(2000); try { sock.ws.close(); } catch {}
@@ -147,7 +128,7 @@ app.get('/qr', async (req, res) => {
 app.get('/status', (req, res) => {
   const info = sessions.get(req.query.sessionId);
   if (!info) return res.json({ status: 'not_found' });
-  res.json(info);
+  res.json({ status: info.status, session: info.status === 'connected' ? info.session : null, qr: info.qr || null });
 });
 app.post('/validate', (req, res) => {
   const { session } = req.body || {};
