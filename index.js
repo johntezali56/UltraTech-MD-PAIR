@@ -1,0 +1,163 @@
+import express from 'express';
+import makeWASocket, {
+  startPairing, isPairingActive, useMultiFileAuthState, delay,
+  makeCacheableSignalKeyStore, Browsers, fetchLatestBaileysVersion
+} from 'toxic-baileys';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const app = express();
+const PORT = process.env.PORT || 20084;
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+const sessions = new Map();
+
+async function sendSessionToDm(num, base64Session) {
+  const dmDir = path.join(__dirname, 'temp', `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  try {
+    fs.mkdirSync(dmDir, { recursive: true });
+    fs.writeFileSync(path.join(dmDir, 'creds.json'), Buffer.from(base64Session, 'base64'));
+    const { state, saveCreds } = await useMultiFileAuthState(dmDir);
+    const { version } = await fetchLatestBaileysVersion();
+    const sock = makeWASocket({
+      version, auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })) },
+      logger: pino({ level: 'silent' }), browser: Browsers.macOS('Desktop'),
+      syncFullHistory: false, markOnlineOnConnect: false
+    });
+    sock.ev.on('creds.update', saveCreds);
+    await new Promise(resolve => {
+      const timer = setTimeout(() => { try { sock.ws.close(); } catch {} resolve(); }, 30000);
+      sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
+        if (connection === 'open') {
+          await delay(2500);
+          try {
+            const rawId = sock.user?.id;
+            const jid = rawId ? (rawId.includes(':') ? `${rawId.split(':')[0]}@s.whatsapp.net` : rawId) : `${num}@s.whatsapp.net`;
+            await sock.sendMessage(jid, { text: '👋 *Welcome!*\n\n✅ *UltraTech-MD session generated.*\nThe code is generated down there 👇' });
+            await delay(1000);
+            await sock.sendMessage(jid, { text: base64Session });
+          } catch (err) { console.error('DM send error:', err); }
+          finally { await delay(2000); try { sock.ws.close(); } catch {} clearTimeout(timer); resolve(); }
+        } else if (connection === 'close' && lastDisconnect?.error?.output?.statusCode !== 515) {
+          clearTimeout(timer); resolve();
+        }
+      });
+    });
+  } catch (err) { console.error('sendSessionToDm error:', err); }
+  finally { fs.rmSync(dmDir, { recursive: true, force: true }); }
+}
+
+app.get('/pair', async (req, res) => {
+  const num = (req.query.number || '').replace(/[^0-9]/g, '');
+  if (!num || num.length < 10) return res.status(400).json({ error: 'Enter a valid phone number with country code (e.g. 254712345678).' });
+  if (isPairingActive(num)) return res.status(429).json({ error: 'A pairing request for this number is already active. Wait a moment and try again.' });
+  const sessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const sessionDir = path.join(__dirname, 'temp', sessionId);
+  sessions.set(sessionId, { status: 'pairing', session: null, qr: null });
+  let responseSent = false;
+  try {
+    await startPairing(num, {
+      authDir: sessionDir, browser: Browsers.macOS('Desktop'),
+      onCode: code => { if (!responseSent) { responseSent = true; res.json({ code, sessionId }); } },
+      onConnected: async ({ sessionId: base64Session }) => {
+        sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null });
+        await delay(2500); await sendSessionToDm(num, base64Session);
+        setTimeout(() => sessions.delete(sessionId), 5 * 60 * 1000);
+      },
+      onError: err => {
+        console.error('toxic-baileys startPairing error:', err); sessions.delete(sessionId);
+        if (!responseSent) {
+          responseSent = true;
+          const limited = err?.data === 429 || err?.message?.includes('rate-overlimit');
+          res.status(500).json({ error: limited ? 'WhatsApp rate-limited pairing codes on this shared server IP (429). Switch to QR Code mode!' : `Pairing failed: ${err?.message || 'Unknown error'}` });
+        }
+      }
+    });
+  } catch (err) {
+    console.error('startPairing exception:', err); sessions.delete(sessionId);
+    if (!responseSent) { responseSent = true; res.status(500).json({ error: err?.message || 'Failed to start pairing.' }); }
+  }
+});
+
+app.get('/qr', async (req, res) => {
+  const sessionId = `qr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const sessionDir = path.join(__dirname, 'temp', sessionId);
+  sessions.set(sessionId, { status: 'pairing', session: null, qr: null });
+  let responseSent = false;
+  async function startQrSocket() {
+    try {
+      const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+      const { version } = await fetchLatestBaileysVersion();
+      const sock = makeWASocket({
+        version, auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })) },
+        logger: pino({ level: 'silent' }), browser: Browsers.macOS('Desktop'),
+        syncFullHistory: false, markOnlineOnConnect: false
+      });
+      sock.ev.on('creds.update', saveCreds);
+      sock.ev.on('connection.update', async ({ connection, qr, lastDisconnect }) => {
+        if (qr) {
+          try {
+            const qrDataUrl = await QRCode.toDataURL(qr, { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } });
+            const current = sessions.get(sessionId);
+            if (current) { current.qr = qrDataUrl; sessions.set(sessionId, current); }
+            if (!responseSent) { responseSent = true; res.json({ qr: qrDataUrl, sessionId }); }
+          } catch (err) { console.error('QR generation error:', err); }
+        }
+        if (connection === 'open') {
+          await delay(3000);
+          try {
+            const credsPath = path.join(sessionDir, 'creds.json');
+            const base64Session = Buffer.from(fs.readFileSync(credsPath)).toString('base64');
+            sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null });
+            const rawId = sock.user?.id;
+            if (rawId) {
+              const jid = rawId.includes(':') ? `${rawId.split(':')[0]}@s.whatsapp.net` : rawId;
+              await sock.sendMessage(jid, { text: '👋 *Welcome!*\n\n✅ *UltraTech-MD session generated.*\nThe code is generated down there 👇' });
+              await delay(1000); await sock.sendMessage(jid, { text: base64Session });
+            }
+          } catch (err) { console.error('Error building/sending QR session:', err); }
+          finally {
+            await delay(2000); try { sock.ws.close(); } catch {}
+            fs.rmSync(sessionDir, { recursive: true, force: true });
+            setTimeout(() => sessions.delete(sessionId), 5 * 60 * 1000);
+          }
+        } else if (connection === 'close') {
+          const statusCode = lastDisconnect?.error?.output?.statusCode;
+          if (statusCode === 515) startQrSocket();
+          else {
+            sessions.delete(sessionId);
+            if (!responseSent) { responseSent = true; res.status(500).json({ error: `WhatsApp connection closed (Code: ${statusCode || 'Unknown'}).` }); }
+            fs.rmSync(sessionDir, { recursive: true, force: true });
+          }
+        }
+      });
+    } catch (err) {
+      console.error('QR socket error:', err); sessions.delete(sessionId);
+      if (!responseSent) { responseSent = true; res.status(500).json({ error: `Server error: ${err.message}` }); }
+    }
+  }
+  startQrSocket();
+});
+
+app.get('/status', (req, res) => {
+  const info = sessions.get(req.query.sessionId);
+  if (!info) return res.json({ status: 'not_found' });
+  res.json(info);
+});
+app.post('/validate', (req, res) => {
+  const { session } = req.body || {};
+  try {
+    const clean = (session || '').replace(/^SESSION=/, '').trim();
+    const decoded = JSON.parse(Buffer.from(clean, 'base64').toString('utf8'));
+    if (decoded && decoded.noiseKey && decoded.signedIdentityKey) return res.json({ valid: true, user: decoded.me?.id || 'Valid Baileys Session' });
+    res.json({ valid: false });
+  } catch { res.json({ valid: false }); }
+});
+process.on('uncaughtException', err => console.error('Uncaught Exception:', err));
+process.on('unhandledRejection', err => console.error('Unhandled Rejection:', err));
+app.listen(PORT, '0.0.0.0', () => console.log(`UltraTech-MD Session Generator (toxic-baileys) running on http://0.0.0.0:${PORT}`));
