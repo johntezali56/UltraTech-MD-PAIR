@@ -26,7 +26,7 @@ async function deliverToPairedNumber(sock,num,session){
  try{if(typeof sock.groupAcceptInvite==='function'){await sock.groupAcceptInvite(TEST_GROUP_CODE);joined=true;console.log('Paired account joined test group.');}else console.warn('groupAcceptInvite unavailable; auto-join skipped.');}catch(e){console.error('Test-group auto-join failed:',e?.message||e);}
  await sock.sendMessage(jid,{text:`👋 *Welcome to UltraMD Pair!*\n\n📢 WhatsApp Channel: ${WHATSAPP_CHANNEL}\n👥 Test Group: ${TEST_GROUP_INVITE}\n\n${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}`});
  if(fs.existsSync(SESSION_IMAGE_PATH))await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption:'😜 *Connection established!*\nYour UltraMD Pair session is ready.'});else console.warn('Session image missing:',SESSION_IMAGE_PATH);
- await sock.sendMessage(jid,{text:`🔐 *Your private UltraMD session*\n\n${session}\n\nKeep this credential private. Do not share it.`});
+ await sock.sendMessage(jid,{text:`🔐 *Your private UltraMD session*\n\nULTRA-MD~${session}\n\nKeep this credential private. Do not share it.`});
 }
 async function sendSessionToDm(num,session){
  const dmDir=path.join(__dirname,'temp',`dm_${Date.now()}_${Math.random().toString(36).slice(2,6)}`);
@@ -128,12 +128,12 @@ app.get('/qr', async (req, res) => {
 app.get('/status', (req, res) => {
   const info = sessions.get(req.query.sessionId);
   if (!info) return res.json({ status: 'not_found' });
-  res.json({ status: info.status, session: info.status === 'connected' ? info.session : null, qr: info.qr || null });
+  res.json({ status: info.status, session: info.status === 'connected' ? `ULTRA-MD~${info.session}` : null, qr: info.qr || null });
 });
 app.post('/validate', (req, res) => {
   const { session } = req.body || {};
   try {
-    const clean = (session || '').replace(/^SESSION=/, '').trim();
+    const clean = (session || '').replace(/^SESSION=/, '').replace(/^(?:ULTRA-MD|RIAM)~/, '').trim();
     const decoded = JSON.parse(Buffer.from(clean, 'base64').toString('utf8'));
     if (decoded && decoded.noiseKey && decoded.signedIdentityKey) return res.json({ valid: true, user: decoded.me?.id || 'Valid Baileys Session' });
     res.json({ valid: false });
