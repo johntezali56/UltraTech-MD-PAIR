@@ -22,12 +22,26 @@ const WHATSAPP_CHANNEL="https://whatsapp.com/channel/0029VbEYJOG3WHTVTHXXHf0r";
 const SESSION_IMAGE_PATH=path.join(__dirname,'public','images','session-success.webp');
 const TEST_GROUP_CODE=new URL(TEST_GROUP_INVITE).pathname.split('/').filter(Boolean).pop();
 async function deliverToPairedNumber(sock,num,session,bot){
- const brand=bot==='riam'?'Riam':'UltraTech';const prefix=bot==='riam'?'RIAM~':'ULTRA-MD~';
+ const brand=bot==='riam'?'Riam MD':'UltraTech MD';const prefix=bot==='riam'?'RIAM~':'ULTRA-MD~';
  const jid=`${num}@s.whatsapp.net`;let joined=false;
  try{if(typeof sock.groupAcceptInvite==='function'){await sock.groupAcceptInvite(TEST_GROUP_CODE);joined=true;console.log('Paired account joined test group.');}else console.warn('groupAcceptInvite unavailable; auto-join skipped.');}catch(e){console.error('Test-group auto-join failed:',e?.message||e);}
- await sock.sendMessage(jid,{text:`👋 *Welcome to ${brand} Pair!*\n\n📢 WhatsApp Channel: ${WHATSAPP_CHANNEL}\n👥 Test Group: ${TEST_GROUP_INVITE}\n\n${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}`});
- if(fs.existsSync(SESSION_IMAGE_PATH))await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption:`😜 *Connection established!*\nYour ${brand} session is ready.`});else console.warn('Session image missing:',SESSION_IMAGE_PATH);
- await sock.sendMessage(jid,{text:`🔐 *Your private ${brand} session*\n\n${prefix}${session}\n\nKeep this credential private. Do not share it.`});
+ const caption=`👋 *WELCOME TO ${brand.toUpperCase()}*
+
+📢 WhatsApp Channel: ${WHATSAPP_CHANNEL}
+👥 Test Group: ${TEST_GROUP_INVITE}
+
+${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}
+
+🔐 *YOUR SESSION ID*
+${prefix}${session}
+
+Keep this credential private. Do not share it.`;
+ if(fs.existsSync(SESSION_IMAGE_PATH)){
+  await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption});
+ }else{
+  console.warn('Session image missing:',SESSION_IMAGE_PATH);
+  await sock.sendMessage(jid,{text:caption});
+ }
 }
 async function sendSessionToDm(num,session,bot){
  const dmDir=path.join(__dirname,'temp',`dm_${Date.now()}_${Math.random().toString(36).slice(2,6)}`);
