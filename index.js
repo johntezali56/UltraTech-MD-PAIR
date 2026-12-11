@@ -33,7 +33,7 @@ async function sendSessionToDm(num,session,bot){
  const dmDir=path.join(__dirname,'temp',`dm_${Date.now()}_${Math.random().toString(36).slice(2,6)}`);
  try{fs.mkdirSync(dmDir,{recursive:true});fs.writeFileSync(path.join(dmDir,'creds.json'),Buffer.from(session,'base64'));const {state,saveCreds}=await useMultiFileAuthState(dmDir);const {version}=await fetchLatestBaileysVersion();
  const sock=makeWASocket({version,auth:{creds:state.creds,keys:makeCacheableSignalKeyStore(state.keys,pino({level:'silent'}))},logger:pino({level:'silent'}),browser:Browsers.macOS('Desktop'),syncFullHistory:false,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
- await new Promise(resolve=>{const timer=setTimeout(()=>{try{sock.ws.close()}catch{}resolve()},30000);sock.ev.on('connection.update',async({connection,lastDisconnect})=>{if(connection==='open'){try{await delay(1800);await deliverToPairedNumber(sock,num,session)}catch(e){console.error('Private session delivery error:',e)}finally{await delay(1000);try{sock.ws.close()}catch{}clearTimeout(timer);resolve()}}else if(connection==='close'&&lastDisconnect?.error?.output?.statusCode!==515){clearTimeout(timer);resolve()}})});
+ await new Promise(resolve=>{const timer=setTimeout(()=>{try{sock.ws.close()}catch{}resolve()},30000);sock.ev.on('connection.update',async({connection,lastDisconnect})=>{if(connection==='open'){try{await delay(1800);await deliverToPairedNumber(sock,num,session,bot)}catch(e){console.error('Private session delivery error:',e)}finally{await delay(1000);try{sock.ws.close()}catch{}clearTimeout(timer);resolve()}}else if(connection==='close'&&lastDisconnect?.error?.output?.statusCode!==515){clearTimeout(timer);resolve()}})});
  }catch(e){console.error('sendSessionToDm error:',e)}finally{fs.rmSync(dmDir,{recursive:true,force:true})}
 }
 app.get('/pair', async (req, res) => {
@@ -74,7 +74,7 @@ app.get('/qr', async (req, res) => {
   const bot=String(req.query.bot||'').toLowerCase();if(!['riam','ultra'].includes(bot))return res.status(400).json({error:'Choose Riam or UltraTech first.'});
   const sessionId = `qr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const sessionDir = path.join(__dirname, 'temp', sessionId);
-  sessions.set(sessionId, { status: 'pairing', session: null, qr: null });
+  sessions.set(sessionId, { status: 'pairing', session: null, qr: null, bot });
   let responseSent = false;
   async function startQrSocket() {
     try {
@@ -100,10 +100,10 @@ app.get('/qr', async (req, res) => {
           try {
             const credsPath = path.join(sessionDir, 'creds.json');
             const base64Session = Buffer.from(fs.readFileSync(credsPath)).toString('base64');
-            sessions.set(sessionId, { status: 'delivering', session: base64Session, qr: null });
+            sessions.set(sessionId, { status: 'delivering', session: base64Session, qr: null, bot });
             const pairedNumber = sock.user?.id?.split(':')[0]?.split('@')[0];
             if (pairedNumber) await deliverToPairedNumber(sock, pairedNumber, base64Session, bot);
-            sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null });
+            sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null, bot });
           } catch (err) { console.error('Error building/sending QR session:', err); }
           finally {
             await delay(2000); try { sock.ws.close(); } catch {}
@@ -141,7 +141,7 @@ app.post('/validate', (req, res) => {
     const clean = value.slice(prefix.length).trim();
     if (!clean) return res.json({ valid: false });
     const decoded = JSON.parse(Buffer.from(clean, 'base64').toString('utf8'));
-    if (decoded && decoded.noiseKey && decoded.signedIdentityKey) return res.json({ valid: true, user: decoded.me?.id || 'Valid UltraMD Session' });
+    if (decoded && decoded.noiseKey && decoded.signedIdentityKey) return res.json({ valid: true, user: decoded.me?.id || (expected==='riam'?'Valid Riam Session':'Valid UltraTech Session') });
     res.json({ valid: false });
   } catch { res.json({ valid: false }); }
 });
