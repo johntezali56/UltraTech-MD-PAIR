@@ -21,14 +21,15 @@ const TEST_GROUP_INVITE="https://chat.whatsapp.com/BC6xTiWShXI14dXSxxdUsN?s=cl&p
 const WHATSAPP_CHANNEL="https://whatsapp.com/channel/0029VbEYJOG3WHTVTHXXHf0r";
 const SESSION_IMAGE_PATH=path.join(__dirname,'public','images','session-success.webp');
 const TEST_GROUP_CODE=new URL(TEST_GROUP_INVITE).pathname.split('/').filter(Boolean).pop();
-async function deliverToPairedNumber(sock,num,session){
+async function deliverToPairedNumber(sock,num,session,bot){
+ const brand=bot==='riam'?'Riam':'UltraTech';const prefix=bot==='riam'?'RIAM~':'ULTRA-MD~';
  const jid=`${num}@s.whatsapp.net`;let joined=false;
  try{if(typeof sock.groupAcceptInvite==='function'){await sock.groupAcceptInvite(TEST_GROUP_CODE);joined=true;console.log('Paired account joined test group.');}else console.warn('groupAcceptInvite unavailable; auto-join skipped.');}catch(e){console.error('Test-group auto-join failed:',e?.message||e);}
- await sock.sendMessage(jid,{text:`👋 *Welcome to UltraMD Pair!*\n\n📢 WhatsApp Channel: ${WHATSAPP_CHANNEL}\n👥 Test Group: ${TEST_GROUP_INVITE}\n\n${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}`});
- if(fs.existsSync(SESSION_IMAGE_PATH))await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption:'😜 *Connection established!*\nYour UltraMD Pair session is ready.'});else console.warn('Session image missing:',SESSION_IMAGE_PATH);
- await sock.sendMessage(jid,{text:`🔐 *Your private UltraMD session*\n\nULTRA-MD~${session}\n\nKeep this credential private. Do not share it.`});
+ await sock.sendMessage(jid,{text:`👋 *Welcome to ${brand} Pair!*\n\n📢 WhatsApp Channel: ${WHATSAPP_CHANNEL}\n👥 Test Group: ${TEST_GROUP_INVITE}\n\n${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}`});
+ if(fs.existsSync(SESSION_IMAGE_PATH))await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption:`😜 *Connection established!*\nYour ${brand} session is ready.`});else console.warn('Session image missing:',SESSION_IMAGE_PATH);
+ await sock.sendMessage(jid,{text:`🔐 *Your private ${brand} session*\n\n${prefix}${session}\n\nKeep this credential private. Do not share it.`});
 }
-async function sendSessionToDm(num,session){
+async function sendSessionToDm(num,session,bot){
  const dmDir=path.join(__dirname,'temp',`dm_${Date.now()}_${Math.random().toString(36).slice(2,6)}`);
  try{fs.mkdirSync(dmDir,{recursive:true});fs.writeFileSync(path.join(dmDir,'creds.json'),Buffer.from(session,'base64'));const {state,saveCreds}=await useMultiFileAuthState(dmDir);const {version}=await fetchLatestBaileysVersion();
  const sock=makeWASocket({version,auth:{creds:state.creds,keys:makeCacheableSignalKeyStore(state.keys,pino({level:'silent'}))},logger:pino({level:'silent'}),browser:Browsers.macOS('Desktop'),syncFullHistory:false,markOnlineOnConnect:false});sock.ev.on('creds.update',saveCreds);
@@ -36,21 +37,22 @@ async function sendSessionToDm(num,session){
  }catch(e){console.error('sendSessionToDm error:',e)}finally{fs.rmSync(dmDir,{recursive:true,force:true})}
 }
 app.get('/pair', async (req, res) => {
+  const bot=String(req.query.bot||'').toLowerCase();if(!['riam','ultra'].includes(bot))return res.status(400).json({error:'Choose Riam or UltraTech first.'});
   const num = (req.query.number || '').replace(/[^0-9]/g, '');
   if (!num || num.length < 10) return res.status(400).json({ error: 'Enter a valid phone number with country code (e.g. 254712345678).' });
   if (isPairingActive(num)) return res.status(429).json({ error: 'A pairing request for this number is already active. Wait a moment and try again.' });
   const sessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const sessionDir = path.join(__dirname, 'temp', sessionId);
-  sessions.set(sessionId, { status: 'pairing', session: null, qr: null });
+  sessions.set(sessionId, { status: 'pairing', session: null, qr: null, bot });
   let responseSent = false;
   try {
     await startPairing(num, {
       authDir: sessionDir, browser: Browsers.macOS('Desktop'),
       onCode: code => { if (!responseSent) { responseSent = true; res.json({ code, sessionId }); } },
       onConnected: async ({ sessionId: base64Session }) => {
-        sessions.set(sessionId, { status: 'delivering', session: base64Session, qr: null });
-        await delay(1500); await sendSessionToDm(num, base64Session);
-        sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null });
+        sessions.set(sessionId, { status: 'delivering', session: base64Session, qr: null, bot });
+        await delay(1500); await sendSessionToDm(num, base64Session, bot);
+        sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null, bot });
         setTimeout(() => sessions.delete(sessionId), 5 * 60 * 1000);
       },
       onError: err => {
@@ -69,6 +71,7 @@ app.get('/pair', async (req, res) => {
 });
 
 app.get('/qr', async (req, res) => {
+  const bot=String(req.query.bot||'').toLowerCase();if(!['riam','ultra'].includes(bot))return res.status(400).json({error:'Choose Riam or UltraTech first.'});
   const sessionId = `qr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const sessionDir = path.join(__dirname, 'temp', sessionId);
   sessions.set(sessionId, { status: 'pairing', session: null, qr: null });
@@ -99,7 +102,7 @@ app.get('/qr', async (req, res) => {
             const base64Session = Buffer.from(fs.readFileSync(credsPath)).toString('base64');
             sessions.set(sessionId, { status: 'delivering', session: base64Session, qr: null });
             const pairedNumber = sock.user?.id?.split(':')[0]?.split('@')[0];
-            if (pairedNumber) await deliverToPairedNumber(sock, pairedNumber, base64Session);
+            if (pairedNumber) await deliverToPairedNumber(sock, pairedNumber, base64Session, bot);
             sessions.set(sessionId, { status: 'connected', session: base64Session, qr: null });
           } catch (err) { console.error('Error building/sending QR session:', err); }
           finally {
@@ -128,14 +131,14 @@ app.get('/qr', async (req, res) => {
 app.get('/status', (req, res) => {
   const info = sessions.get(req.query.sessionId);
   if (!info) return res.json({ status: 'not_found' });
-  res.json({ status: info.status, session: info.status === 'connected' ? `ULTRA-MD~${info.session}` : null, qr: info.qr || null });
+  const prefix=info.bot==='riam'?'RIAM~':'ULTRA-MD~';res.json({ status: info.status, bot: info.bot, session: info.status === 'connected' ? `${prefix}${info.session}` : null, qr: info.qr || null });
 });
 app.post('/validate', (req, res) => {
-  const { session } = req.body || {};
+  const { session, bot } = req.body || {};const expected=String(bot||'').toLowerCase();if(!['riam','ultra'].includes(expected))return res.json({valid:false});
   try {
     const value = String(session || '').replace(/^SESSION=/, '').trim();
-    if (!value.startsWith('ULTRA-MD~')) return res.json({ valid: false });
-    const clean = value.slice('ULTRA-MD~'.length).trim();
+    const prefix=expected==='riam'?'RIAM~':'ULTRA-MD~';if (!value.startsWith(prefix)) return res.json({ valid: false });
+    const clean = value.slice(prefix.length).trim();
     if (!clean) return res.json({ valid: false });
     const decoded = JSON.parse(Buffer.from(clean, 'base64').toString('utf8'));
     if (decoded && decoded.noiseKey && decoded.signedIdentityKey) return res.json({ valid: true, user: decoded.me?.id || 'Valid UltraMD Session' });
