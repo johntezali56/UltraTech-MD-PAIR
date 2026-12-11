@@ -21,7 +21,7 @@
 <section id="developer" class="screen"><div class="sub"><h2>DEVELOPER</h2><p>Riam / UltraTech Pair · Fast · Secure · Reliable</p></div><div class="panel">A redesigned pairing interface powered by your pairing backend.</div><div class="back"><button data-go="home">← Back home</button></div></section>
 <section id="support" class="screen"><div class="sub"><h2>SUPPORT</h2><p>Need help pairing your WhatsApp account?</p></div><div class="panel">Choose the correct bot first, follow the pairing steps, and keep your session private.</div><div class="back"><button data-go="home">← Back home</button></div></section>
 </main>
-<nav class="mainNav" aria-label="Main navigation"><button data-go="home">⌂ Home</button><button data-go="methods">⚡ Pairing</button><button data-go="more">☰ More</button></nav>
+<nav class="mainNav" aria-label="Main navigation"><button data-go="home">⌂ Home</button><button data-go="bots">⚡ Pair</button><button data-go="deploy">⚙ Deploy</button><button data-go="support">✉ Support</button></nav>
 <script>
 const $=s=>document.querySelector(s);let activeSession=null,pollTimer=null,selectedBot=null;
 document.querySelectorAll('[data-bot]').forEach(b=>b.addEventListener('click',()=>{selectedBot=b.dataset.bot;$('#methodTitle').textContent=selectedBot==='riam'?'RIAM PAIRING':'ULTRATECH PAIRING';$('#methodDescription').textContent=selectedBot==='riam'?'Generate a RIAM~ session.':'Generate an ULTRA-MD~ session.';$('#qrLogo').textContent=selectedBot==='riam'?'RIAM':'ULTRA';show('methods')}));
