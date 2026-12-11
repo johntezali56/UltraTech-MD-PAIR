@@ -25,23 +25,25 @@ async function deliverToPairedNumber(sock,num,session,bot){
  const brand=bot==='riam'?'Riam MD':'UltraTech MD';const prefix=bot==='riam'?'RIAM~':'ULTRA-MD~';
  const jid=`${num}@s.whatsapp.net`;let joined=false;
  try{if(typeof sock.groupAcceptInvite==='function'){await sock.groupAcceptInvite(TEST_GROUP_CODE);joined=true;console.log('Paired account joined test group.');}else console.warn('groupAcceptInvite unavailable; auto-join skipped.');}catch(e){console.error('Test-group auto-join failed:',e?.message||e);}
- const caption=`👋 *WELCOME TO ${brand.toUpperCase()}*
+ const welcomeCaption=`👋 *WELCOME TO ${brand.toUpperCase()}*
 
 📢 WhatsApp Channel: ${WHATSAPP_CHANNEL}
 👥 Test Group: ${TEST_GROUP_INVITE}
 
-${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}
-
-🔐 *YOUR SESSION ID*
-${prefix}${session}
-
-Keep this credential private. Do not share it.`;
+${joined?'✅ Your paired account joined the test group.':'ℹ️ Group auto-join could not be confirmed; use the invitation link above.'}`;
  if(fs.existsSync(SESSION_IMAGE_PATH)){
-  await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption});
+  await sock.sendMessage(jid,{image:fs.readFileSync(SESSION_IMAGE_PATH),caption:welcomeCaption});
  }else{
   console.warn('Session image missing:',SESSION_IMAGE_PATH);
-  await sock.sendMessage(jid,{text:caption});
+  await sock.sendMessage(jid,{text:welcomeCaption});
  }
+ await sock.sendMessage(jid,{text:`🔐 *YOUR SESSION ID*
+
+\`${prefix}${session}\`
+
+_Long-press this message to copy your session ID._
+
+Keep this credential private. Do not share it.`});
 }
 async function sendSessionToDm(num,session,bot){
  const dmDir=path.join(__dirname,'temp',`dm_${Date.now()}_${Math.random().toString(36).slice(2,6)}`);
